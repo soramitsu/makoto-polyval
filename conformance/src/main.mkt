@@ -1,0 +1,219 @@
+fn main()
+    uses io
+{
+    let batch = match read_byte() {
+        Some(value) => value as usize,
+        None => {
+            return;
+        },
+    };
+    if batch >= 24 {
+        return;
+    }
+    let mut case = 16 * batch;
+    let end = case + 16;
+    while case < end
+        decreases end - case
+    {
+        let mut key = [0u8; 16];
+        let mut block = [0u8; 16];
+        let mut bytes = [0u8; 81];
+        let mut j: usize = 0;
+        while j < 81
+            decreases 81 - j
+        {
+            bytes[j] = (j * 37 + case * 71 + 109) as% u8;
+            if j < 16 {
+                if case >= 128 {
+                    key[j] = (j * 19 + case + 149) as% u8;
+                }
+                if case < 128 || case >= 256 {
+                    block[j] = (j * 59 + case + 73) as% u8;
+                }
+            }
+            j += 1;
+        }
+        if case < 128 {
+            key[case / 8] = 1u8 << ((case % 8) as u32);
+        } else if case < 256 {
+            block[(case - 128) / 8] = 1u8 << ((case % 8) as u32);
+        }
+        let mut state = polyval::new(&key);
+        polyval::update(&mut state, &block);
+        if case >= 256 {
+            let split = case - 256;
+            let aad = polyval::update_padded_range(&mut state, &bytes, 3, 3 + split % 66);
+            let text = polyval::update_padded_range(&mut state, &bytes, 7, 7 + (split * 7) % 66);
+            assert aad && text;
+            polyval::update_padded(&mut state, &block);
+        }
+        let tag = polyval::finalize(&state);
+        j = 0;
+        while j < 16
+            decreases 16 - j
+        {
+            if j > 0 {
+                print_str(" ");
+            }
+            print_uint(tag[j] as u64);
+            j += 1;
+        }
+        let doubled = polyval::mul_x(&key);
+        j = 0;
+        while j < 16
+            decreases 16 - j
+        {
+            print_str(" ");
+            print_uint(doubled[j] as u64);
+            j += 1;
+        }
+        println();
+        case += 1;
+    }
+}
+
+#[test]
+fn rfc_polynomial_hash_and_corrected_field_doubling() {
+    let h = [
+        0x25u8,
+        0x62,
+        0x93,
+        0x47,
+        0x58,
+        0x92,
+        0x42,
+        0x76,
+        0x1d,
+        0x31,
+        0xf8,
+        0x26,
+        0xba,
+        0x4b,
+        0x75,
+        0x7b,
+    ];
+    let first = [
+        0x4fu8,
+        0x4f,
+        0x95,
+        0x66,
+        0x8c,
+        0x83,
+        0xdf,
+        0xb6,
+        0x40,
+        0x17,
+        0x62,
+        0xbb,
+        0x2d,
+        0x01,
+        0xa2,
+        0x62,
+    ];
+    let second = [
+        0xd1u8,
+        0xa2,
+        0x4d,
+        0xdd,
+        0x27,
+        0x21,
+        0xd0,
+        0x06,
+        0xbb,
+        0xe4,
+        0x5f,
+        0x20,
+        0xd3,
+        0xc9,
+        0xf3,
+        0x62,
+    ];
+    let mut state = polyval::new(&h);
+    polyval::update(&mut state, &first);
+    polyval::update(&mut state, &second);
+    let hash = polyval::finalize(&state);
+    assert hash
+        == [
+            0xf7u8,
+            0xa3,
+            0xb4,
+            0x7b,
+            0x84,
+            0x61,
+            0x19,
+            0xfa,
+            0xe5,
+            0xb7,
+            0x86,
+            0x6c,
+            0xf5,
+            0xe5,
+            0xb7,
+            0x7e,
+        ];
+    let input = [
+        0x9cu8,
+        0x98,
+        0xc0,
+        0x4d,
+        0xf9,
+        0x38,
+        0x7d,
+        0xed,
+        0x82,
+        0x81,
+        0x75,
+        0xa9,
+        0x2b,
+        0xa6,
+        0x52,
+        0xd8,
+    ];
+    let doubled = polyval::mul_x(&input);
+    assert doubled
+        == [
+            0x39u8,
+            0x31,
+            0x81,
+            0x9b,
+            0xf2,
+            0x71,
+            0xfa,
+            0xda,
+            0x05,
+            0x03,
+            0xeb,
+            0x52,
+            0x57,
+            0x4c,
+            0xa5,
+            0x72,
+        ];
+    let empty = polyval::update_padded_range(&mut state, &first, 16, 16);
+    let backwards = polyval::update_padded_range(&mut state, &first, 3, 2);
+    let past = polyval::update_padded_range(&mut state, &first, 0, 17);
+    let after = polyval::finalize(&state);
+    assert empty && !backwards && !past && after == hash;
+}
+
+#[test]
+fn padded_segments_are_independent_and_the_empty_segment_is_neutral() {
+    let key = [0x39u8; 16];
+    let one = [0xa7u8; 1];
+    let tail = [0x4fu8; 15];
+    let mut first_block = [0u8; 16];
+    first_block[0] = one[0];
+    let mut second_block = [0x4fu8; 16];
+    second_block[15] = 0;
+    let mut padded = polyval::new(&key);
+    polyval::update_padded(&mut padded, &one);
+    let ok = polyval::update_padded_range(&mut padded, &one, 0, 0);
+    assert ok;
+    polyval::update_padded(&mut padded, &tail);
+    let mut raw = polyval::new(&key);
+    polyval::update(&mut raw, &first_block);
+    polyval::update(&mut raw, &second_block);
+    let actual = polyval::finalize(&padded);
+    let expected = polyval::finalize(&raw);
+    assert actual == expected;
+}

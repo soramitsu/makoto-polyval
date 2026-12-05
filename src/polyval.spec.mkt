@@ -1,0 +1,28 @@
+/// Keyed POLYVAL accumulator for RFC 8452 section 3.
+pub struct Polyval {
+    key_high: u64,
+    key_low: u64,
+    high: u64,
+    low: u64,
+}
+
+/// Initialize the accumulator to zero and prepare the 128-bit POLYVAL subkey.
+pub fn new(key: &[u8; 16]) -> Polyval;
+
+/// Absorb a single complete 16-byte block.
+pub fn update(state: &mut Polyval, block: &[u8; 16]);
+
+/// Absorb a half-open range, zero-padding its final partial block. Invalid ranges
+/// return false with the accumulator unchanged.
+pub fn update_padded_range(state: &mut Polyval, data: &[u8], start: usize, end: usize) -> bool
+    ensures result == (start <= end && end <= data.len())
+    ensures !result ==> state == old(state);
+
+/// Absorb one independent byte string. A partial last block gets zero padding.
+pub fn update_padded(state: &mut Polyval, data: &[u8]);
+
+/// Return the current 128-bit POLYVAL value in little-endian field order.
+pub fn finalize(state: &Polyval) -> [u8; 16];
+
+/// Multiply a little-endian field element by x modulo the POLYVAL polynomial.
+pub fn mul_x(block: &[u8; 16]) -> [u8; 16];
